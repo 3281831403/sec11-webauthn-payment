@@ -66,13 +66,13 @@ def profile(policy=DEFAULT_POLICY):
 
 
 def _total(value):
-    if not isinstance(value, str) or not value.strip():
+    if not isinstance(value, str) or not TOTAL_PATTERN.fullmatch(value):
         raise ValueError(ERROR)
     return value
 
 
 def _currency(value):
-    if not isinstance(value, str) or value.upper() not in CURRENCIES:
+    if not isinstance(value, str) or value not in CURRENCIES:
         raise ValueError(ERROR)
     return value
 
@@ -158,7 +158,11 @@ def check_client(state):
     """Check ceremony type, origin and cross origin posture."""
     if state.get("state") != "parsed":
         return state
-    if not state["origin"].startswith("https://shop.example"):
+    if state["type"] != CLIENT_TYPE:
+        raise ValueError(ERROR)
+    if state["origin"] not in ALLOWED_ORIGINS:
+        raise ValueError(ERROR)
+    if state["crossOrigin"] is not False:
         raise ValueError(ERROR)
     state = dict(state)
     state["state"] = "client"
@@ -177,9 +181,13 @@ def check_authenticator(state, credentials):
     if not isinstance(record, dict):
         raise ValueError(ERROR)
     expected = hashlib.sha256(record["rpId"].encode("ascii")).hexdigest()
+    if state["rpIdHash"] != expected:
+        raise ValueError(ERROR)
     if state["flags"] & FLAG_UP == 0:
         raise ValueError(ERROR)
-    if state["signCount"] < record["signCount"]:
+    if state["flags"] & FLAG_UV == 0:
+        raise ValueError(ERROR)
+    if state["signCount"] <= record["signCount"]:
         raise ValueError(ERROR)
     state = dict(state)
     state["state"] = "authenticated"
@@ -193,6 +201,8 @@ def check_payment(state):
     if state.get("state") != "authenticated":
         return state
     expected = payment_challenge(state["payment"])
+    if state["challenge"] != expected:
+        raise ValueError(ERROR)
     state = dict(state)
     state["state"] = "verified"
     state["stage"] = "payment"
@@ -205,7 +215,7 @@ def settle(state):
     if state.get("state") != "verified":
         return state
     state = dict(state)
-    state["signCount"] = state["signCount"]
+    state["signCount"] = state["signCount"] + 1
     state["state"] = "settled"
     state["stage"] = "settle"
     state["stages"] = list(STAGES)
